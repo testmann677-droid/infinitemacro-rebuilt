@@ -1,0 +1,188 @@
+name: Import rebuild source
+
+on:
+  push:
+    paths:
+      - '.github/workflows/bootstrap.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Copy source from AuroraHub rebuild
+        run: |
+          set -euo pipefail
+          curl -sSL -o /tmp/src.zip https://codeload.github.com/testmann677-droid/AuroraHub/zip/refs/heads/main
+          unzip -q /tmp/src.zip -d /tmp/ah
+          SRC=/tmp/ah/AuroraHub-main
+          cp -r "$SRC/src" .
+          cp "$SRC/CMakeLists.txt" "$SRC/.gitignore" .
+          mkdir -p tools
+          cp "$SRC/tools/fetch-assets.ps1" tools/
+          rm -rf src/assets/fonts src/assets/app.ico src/assets/app_icon.png
+          find . -name '__pycache__' -type d -prune -exec rm -rf {} +
+
+      - name: Write README and Windows build workflow
+        run: |
+          set -euo pipefail
+          cat > README.md <<'EOF'
+          # Infinity 1.1 - source rebuild
+
+          Clean C++ source rebuild of **Infinity 1.1** (`Infinity.exe`), reconstructed from the original Windows
+          binary: Ghidra pseudocode, strings, fonts, icon and shaders. The work.ink time key is removed: every
+          macro is unlocked and the app runs fully offline.
+
+          **Download the exe:** [Releases](../../releases/latest) -> `Infinity.exe` (Windows x64). The exe is
+          compiled on GitHub's machine by `.github/workflows/build.yml` (`windows-latest`, MSVC, Release), not on
+          the author's PC. Every push to `main` rebuilds it, runs the self-test, renders offscreen screenshots,
+          uploads the `Infinity-windows-x64` artifact and updates the `v1.1.0` Release.
+
+          ## What is rebuilt
+
+          - All pages and macros: Editing (Drag/Single/Double/Simple edit, Quick reset, Edit assist), Building
+            (Instant build, Prefire, Wall Retake), Movement (Click sprint, Zenn Mantle, Crouch Peek, Anti Aim),
+            Utility (Weapon Pullout, Quick Fire, Fast Heal, Pickup, Own Combo), Aim (Dynamic sensitivity), Keys,
+            Colours, Profiles, Visuals over the game, Settings and the Tutorial.
+          - Single instance (`Local\MacrosImGui`), window class `InfiniteMacro`, title `Infinity`, version 1.1,
+            D3D11 + DirectComposition overlay, Dear ImGui 1.93.2 WIP, Inter Regular/Medium as RCDATA 101/102.
+          - Original shaders: background (FX 1..14), blur chain, glass A/B panels and shadows, liquid geometry
+            blobs (`src/assets/shaders/*.hlsl`). Default keys: menu `Insert`, master `F8`, panic `F12`.
+          - Config `Macros.json` + `profiles/<Name>.json`; 31 key binds; 14 background effects.
+
+          ## Build locally (Windows)
+
+          Requirements: Windows 10/11 x64, Visual Studio 2022 (Desktop C++), CMake 3.24+, Git, PowerShell. CMake
+          fetches Dear ImGui (`34e18a4`, 1.93.2 WIP) and nlohmann/json 3.12.0.
+
+          ```powershell
+          pwsh tools/fetch-assets.ps1
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          cmake --build build --config Release --parallel
+          ./build/Release/Infinity.exe --selftest
+          ./build/Release/Infinity.exe
+          ```
+
+          ## Known differences from the original
+
+          - **Dynamic sensitivity**: page, keys and mouse scaling while the aim key is held work; the two-minute
+            measurement calibration is UI only.
+          - **Visuals over the game**: all five parts and look settings work; free placement ("arrange") is not.
+          - **Own Combo**: record + playback work; the exported combo share format is simplified.
+          - Share codes use the `infinity-profile:` + base64url format of this rebuild.
+          - **Glass look**: the original glass, blur and blob shaders are used; small anti-aliasing and font
+            rasterisation differences remain.
+
+          ## Credits
+
+          Rebuilt from `Infinity.exe` 1.1 by testmann677-droid. Third-party: Dear ImGui (MIT, ocornut),
+          nlohmann/json (MIT), Inter (SIL OFL 1.1, rsms).
+          EOF
+
+          cat > .github/workflows/build.yml <<'EOF'
+          name: Build Windows
+
+          on:
+            push:
+              branches: [main]
+              paths-ignore:
+                - '**.md'
+            workflow_dispatch:
+
+          permissions:
+            contents: write
+
+          concurrency:
+            group: build-windows
+            cancel-in-progress: false
+
+          jobs:
+            windows:
+              runs-on: windows-latest
+              steps:
+                - name: Check out
+                  uses: actions/checkout@v4
+                - name: Fonts and icon
+                  shell: pwsh
+                  run: ./tools/fetch-assets.ps1
+                - name: MSVC environment
+                  uses: ilammy/msvc-dev-cmd@v1
+                - name: Configure
+                  run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+                - name: Build
+                  run: cmake --build build
+                - name: Self test
+                  shell: pwsh
+                  run: |
+                    $p = Start-Process -FilePath "./build/Infinity.exe" -ArgumentList "--selftest" -Wait -PassThru -NoNewWindow
+                    if (Test-Path "selftest.log") { Get-Content "selftest.log" | Write-Host }
+                    if ($p.ExitCode -ne 0) { Write-Host "selftest exit code: $($p.ExitCode)"; exit $p.ExitCode }
+                    Write-Host "selftest exit code: 0"
+                - name: Offscreen screenshots
+                  shell: pwsh
+                  run: |
+                    New-Item -ItemType Directory -Force "docs/screenshots" | Out-Null
+                    $p = Start-Process -FilePath "./build/Infinity.exe" -ArgumentList "--screenshots", "$PWD/docs/screenshots" -Wait -PassThru -NoNewWindow
+                    Get-ChildItem "docs/screenshots" | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+                    if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+                - name: Upload artifacts
+                  uses: actions/upload-artifact@v4
+                  with:
+                    name: Infinity-windows-x64
+                    path: |
+                      build/Infinity.exe
+                      selftest.log
+                      docs/screenshots/*.png
+                - name: Publish release
+                  if: github.ref == 'refs/heads/main'
+                  shell: pwsh
+                  env:
+                    GH_TOKEN: __GH_TOKEN__
+                  run: |
+                    $tag = "v1.1.0"
+                    $sha = (Get-FileHash "./build/Infinity.exe" -Algorithm SHA256).Hash.ToLower()
+                    Write-Host "Infinity.exe SHA256: $sha"
+                    $releaseExists = $false
+                    gh release view $tag *> $null
+                    if ($LASTEXITCODE -eq 0) { $releaseExists = $true }
+                    if (-not $releaseExists) {
+                      gh release create $tag --target "__GH_SHA__" --title "Infinity 1.1 - rebuilt" --notes "Windows x64 build of the Infinity 1.1 source rebuild, compiled on GitHub Actions (windows-latest, MSVC, Release).`n`nAsset: Infinity.exe (SHA-256: $sha).`nSource: this repository. See README for known differences from the original binary."
+                    }
+                    gh release upload $tag "./build/Infinity.exe" --clobber
+                    gh release view $tag --json url,assets
+          EOF
+
+          D='$'
+          sed -i "s|__GH_TOKEN__|${D}{{ github.token }}|g; s|__GH_SHA__|${D}{{ github.sha }}|g" .github/workflows/build.yml
+          grep -q 'github.token' .github/workflows/build.yml
+          grep -q 'github.sha' .github/workflows/build.yml
+          if grep -q '__GH_' .github/workflows/build.yml; then echo 'placeholder left'; exit 1; fi
+          git rm -q .github/workflows/bootstrap.yml
+
+      - name: Commit source
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Import Infinity 1.1 rebuild source and Windows build/release workflow"
+          git push origin HEAD:main
+
+      - name: Start Windows build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in 1 2 3 4 5; do
+            if gh workflow run build.yml --ref main; then exit 0; fi
+            sleep 8
+          done
+          exit 1
