@@ -1,0 +1,36 @@
+#include <windows.h>
+#include "resource.h"
+
+IDI_APP ICON "assets/app.ico"
+IDR_FONT_REGULAR RCDATA "assets/fonts/Inter-Regular.ttf"
+IDR_FONT_MEDIUM RCDATA "assets/fonts/Inter-Medium.ttf"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,1,0,0
+ PRODUCTVERSION 1,1,0,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Infinity"
+            VALUE "FileDescription", "Infinity"
+            VALUE "FileVersion", "1.1"
+            VALUE "InternalName", "Infinity"
+            VALUE "OriginalFilename", "Infinity.exe"
+            VALUE "ProductName", "Infinity"
+            VALUE "ProductVersion", "1.1"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+
+1 24 "manifest.xml"
